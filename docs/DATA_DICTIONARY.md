@@ -52,10 +52,11 @@ This document is the authoritative data dictionary for the Lumina PostgreSQL dat
 24. [account_threshold_changes](#24-account_threshold_changes)
 25. [account_state_history](#25-account_state_history)
 26. [effects](#26-effects)
-27. [dead_letter_operations](#27-dead_letter_operations)
-28. [contract_interfaces](#28-contract_interfaces)
-29. [contract_storage_history](#29-contract_storage_history)
-30. [export_jobs](#30-export_jobs)
+27. [admin_operations](#27-admin_operations)
+28. [api_usage](#28-api_usage)
+29. [backfill_progress](#29-backfill_progress)
+30. [contract_deployments](#30-contract_deployments)
+31. [indexer_cursors](#31-indexer_cursors)
 
 ---
 
@@ -498,70 +499,69 @@ Horizon effects: what each operation did to each account it touched (one payment
 
 ---
 
-### 27. `dead_letter_operations`
-Durable queue of individual operations that failed processing and are awaiting retry or manual inspection.
+### 27. `admin_operations`
+Audit log of administrative commands executed against the indexer (e.g. manual resets, cursor adjustments). Each row records one command invocation, its arguments, outcome, and timestamp.
 
 | Column | Type | Nullable | Default | Units / Format | Source | Description |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `id` | `BIGSERIAL` | No (PK) | Auto-inc | Integer ID | Internal | Primary key identifier. |
-| `network` | `TEXT` | No | None | Text name | Internal | Network identifier (e.g. `'mainnet'`, `'testnet'`). |
-| `ledger` | `BIGINT` | No | None | Ledger sequence | Internal | Sequence number of the ledger containing the failed operation. |
-| `operation_id` | `TEXT` | Yes | None | 64-bit Integer string | Horizon | Horizon operation identifier; `NULL` when the failure occurred before an ID was assigned. |
-| `payload` | `JSONB` | No | None | JSONB Object | Internal | Full raw payload that failed to process, preserved for reprocessing. |
-| `error` | `TEXT` | No | None | Error string | Internal | Error message captured at time of failure. |
-| `attempts` | `INTEGER` | No | `1` | Integer count | Internal | Number of processing attempts made so far. |
-| `status` | `TEXT` | No | `'pending'` | String enum | Internal | Current lifecycle state: `'pending'` or `'processed'`. |
-| `created_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Timestamp when the dead-letter record was first created. |
-| `updated_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Timestamp of the most recent status update. |
-| `processed_at` | `TIMESTAMPTZ` | Yes | None | ISO 8601 UTC | Internal | Timestamp when the record was successfully reprocessed; `NULL` while pending. |
+| `network` | `TEXT` | No | None | Text name | Internal | Network the command was executed against (e.g. `'mainnet'`, `'testnet'`). |
+| `command` | `TEXT` | No | None | Command name | Internal | Name of the administrative command invoked. |
+| `arguments` | `JSONB` | No | None | JSONB Object | Internal | Key-value parameters supplied to the command. |
+| `success` | `BOOLEAN` | No | None | Boolean | Internal | Whether the command completed successfully (`true`) or failed (`false`). |
+| `details` | `TEXT` | Yes | None | Free text | Internal | Additional diagnostic output or error message from the command execution. |
+| `executed_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Timestamp when the command was executed. |
 
 ---
 
-### 28. `contract_interfaces`
-Registry of decoded ABI-style function interfaces for Soroban smart contracts, derived from their uploaded WASM bytecode.
+### 28. `api_usage`
+Per-request telemetry log for API key usage. Each row records one GraphQL request, enabling per-key rate analysis and performance monitoring.
 
 | Column | Type | Nullable | Default | Units / Format | Source | Description |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `contract_id` | `TEXT` | No (PK) | None | Contract address (`C...`) | Soroban RPC | Address of the deployed contract. |
-| `wasm_hash` | `TEXT` | No | None | 64-char Hex SHA-256 | Soroban RPC | Hash of the WASM binary the contract is currently running. |
-| `functions` | `JSONB` | No | `'[]'` | JSONB Array | Soroban RPC / Decoded | Array of decoded function descriptors (name, inputs, outputs). |
-| `created_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Timestamp the interface was first indexed. |
-| `updated_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Timestamp the interface was last refreshed. |
-| `network` | `TEXT` | No (PK) | `'mainnet'` | Text name | Internal | Network identifier. |
-
----
-
-### 29. `contract_storage_history`
-Historical snapshots of Soroban contract ledger storage entries, capturing each mutation with its value and TTL metadata.
-
-| Column | Type | Nullable | Default | Units / Format | Source | Description |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `contract_id` | `TEXT` | No (PK) | None | Contract address (`C...`) | Soroban RPC | Contract owning the storage entry. |
-| `key` | `TEXT` | No (PK) | None | Base64 XDR | Soroban RPC (`key`) | Base64-encoded `LedgerKey` XDR string identifying the entry. |
-| `durability` | `TEXT` | No | None | String enum | Soroban RPC (`durability`) | Storage durability: `'persistent'` or `'temporary'`. |
-| `value` | `JSONB` | Yes | None | JSONB Object | Soroban RPC / Decoded | Decoded native representation of storage value at this snapshot. |
-| `value_xdr` | `TEXT` | Yes | None | Base64 XDR | Soroban RPC (`xdr`) | Raw `LedgerEntryData` XDR string at this snapshot. |
-| `live_until_ledger` | `BIGINT` | Yes | None | Ledger sequence | Soroban RPC (`liveUntilLedgerSeq`) | Expiration ledger sequence for TTL eviction at the time of this snapshot. |
-| `last_modified_ledger` | `BIGINT` | No (PK) | None | Ledger sequence | Soroban RPC (`lastModifiedLedgerSeq`) | Ledger sequence where this version of the entry was written. |
-| `indexed_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Ingestion timestamp when this snapshot was stored. |
-| `network` | `TEXT` | No (PK) | `'mainnet'` | Text name | Internal | Network identifier. |
-
----
-
-### 30. `export_jobs`
-Tracks asynchronous bulk data export requests, their progress, and output locations.
-
-| Column | Type | Nullable | Default | Units / Format | Source | Description |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `id` | `UUID` | No (PK) | `gen_random_uuid()` | UUID v4 | Internal | Unique export job identifier. |
-| `requested_by` | `TEXT` | Yes | None | Text | API caller | Identifier of the entity that requested the export (e.g. API key prefix or user label). |
-| `status` | `TEXT` | No | None | String enum | Internal | Job lifecycle state: `'pending'`, `'running'`, `'complete'`, or `'failed'`. |
-| `filters` | `JSONB` | Yes | None | JSONB Object | API caller | Query filters applied to scope the exported data set. |
-| `format` | `TEXT` | No | None | String enum | API caller | Output file format: `'csv'` or `'parquet'`. |
-| `output_location` | `TEXT` | Yes | None | URI / file path | Internal | Location of the produced export artifact (e.g. S3 URI); `NULL` until complete. |
-| `error_message` | `TEXT` | Yes | None | Error string | Internal | Failure reason when `status = 'failed'`; `NULL` otherwise. |
-| `row_count` | `INTEGER` | Yes | None | Integer count | Internal | Number of rows exported; populated on completion. |
+| `id` | `BIGSERIAL` | No (PK) | Auto-inc | Integer ID | Internal | Primary key identifier. |
+| `key_id` | `INTEGER` | Yes (FK) | None | Integer ID | Internal | Reference to `api_keys.id`; `NULL` if the request was unauthenticated. |
+| `operation_name` | `TEXT` | Yes | None | GraphQL operation name | API request | Name of the GraphQL operation executed (e.g. `'getAccount'`). |
+| `response_time_ms` | `INTEGER` | Yes | None | Milliseconds | Internal | Wall-clock time taken to process and respond to the request. |
+| `created_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Timestamp when the request was recorded. |
 | `network` | `TEXT` | No | `'mainnet'` | Text name | Internal | Network identifier. |
-| `created_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Timestamp the job was submitted. |
-| `started_at` | `TIMESTAMPTZ` | Yes | None | ISO 8601 UTC | Internal | Timestamp processing began; `NULL` while pending. |
-| `completed_at` | `TIMESTAMPTZ` | Yes | None | ISO 8601 UTC | Internal | Timestamp the job finished (success or failure); `NULL` while in progress. |
+
+---
+
+### 29. `backfill_progress`
+Tracks the state of historical backfill jobs that re-index a range of ledgers. One row per `(network, start_ledger, end_ledger)` range.
+
+| Column | Type | Nullable | Default | Units / Format | Source | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `network` | `TEXT` | No (PK) | None | Text name | Internal | Network identifier. |
+| `start_ledger` | `BIGINT` | No (PK) | None | Ledger sequence | Internal | First ledger in the backfill range (inclusive). |
+| `end_ledger` | `BIGINT` | No (PK) | None | Ledger sequence | Internal | Last ledger in the backfill range (inclusive). |
+| `current_ledger` | `BIGINT` | No | None | Ledger sequence | Internal | Most recently processed ledger; starts at `start_ledger - 1` before work begins. |
+| `completed_at` | `TIMESTAMPTZ` | Yes | None | ISO 8601 UTC | Internal | Timestamp when the backfill finished; `NULL` while in progress. |
+| `updated_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Timestamp of most recent progress update. |
+
+---
+
+### 30. `contract_deployments`
+Records Soroban smart contract deployments, capturing the deployer, WASM hash, and ledger at which each contract was deployed.
+
+| Column | Type | Nullable | Default | Units / Format | Source | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `network` | `TEXT` | No (PK) | None | Text name | Internal | Network identifier. |
+| `contract_id` | `TEXT` | No (PK) | None | Contract address (`C...`) | Soroban RPC | Address of the deployed contract. |
+| `deployer` | `TEXT` | No | None | Stellar address (`G...`) or contract address (`C...`) | Soroban RPC | Account or contract that deployed this contract. |
+| `wasm_hash` | `TEXT` | No | None | 64-char Hex SHA-256 | Soroban RPC | Hash of the uploaded WASM bytecode that backs this contract. |
+| `deployed_ledger` | `INTEGER` | No | None | Ledger sequence | Soroban RPC | Ledger sequence in which the contract was deployed. |
+| `deployed_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Timestamp when the deployment row was recorded. |
+
+---
+
+### 31. `indexer_cursors`
+Persistent cursor positions for each indexer worker. Each row stores how far a given worker (`purpose`) has advanced on a given `network`, enabling crash recovery and resume.
+
+| Column | Type | Nullable | Default | Units / Format | Source | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `network` | `TEXT` | No (PK) | None | Text name | Internal | Network identifier. |
+| `purpose` | `TEXT` | No (PK) | None | String enum | Internal | Worker role: `'forward'`, `'backfill'`, or `'events'`. |
+| `cursor` | `BIGINT` | No | None | Ledger sequence | Internal | Last successfully processed ledger sequence for this worker. |
+| `updated_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Timestamp when the cursor was last advanced. |
